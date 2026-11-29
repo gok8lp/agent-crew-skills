@@ -1,0 +1,36 @@
+#!/bin/sh
+# Ortak skill klasorunu bu makinedeki tum ajanlarin global skill klasorlerine symlink ile baglar.
+# Kullanim: skill-dagit [--kontrol]   (--kontrol: yalniz eksikleri listeler, degistirmez)
+# Var olan gercek klasorlere (symlink olmayan) dokunmaz; yalniz eksik baglari ekler.
+# Dolayli bag (symlink cozuluyor ama kaynak klasore dogrudan isaret etmiyor, iki adimli zincir): --kontrol "dolayli: <yol>" yazar; normal modda ln -sfn ile dogrudan kaynak yoluna cevrilir.
+# Kirik symlink (hedefi cozulmeyen): --kontrol "kirik: <yol>" yazar; normal modda <yol>.kirik-<tarih> diye yeniden adlandirilir (silinmez), dogru bag kurulur.
+set -eu
+KAYNAK="${AGENT_SKILLS_DIR:-$HOME/.agents/skills}"
+# Bosluklarla ayrilmis hedef klasorler; kurulu olmayan ajanin klasoru atlanir.
+HEDEFLER="${AGENT_SKILL_TARGETS:-$HOME/.claude/skills $HOME/.codex/skills $HOME/.gemini/config/skills}"
+KONTROL=0; [ "${1:-}" = "--kontrol" ] && KONTROL=1
+eksik=0; kirik=0; dolayli=0; TARIH=$(date +%Y%m%d-%H%M%S)
+for skill in "$KAYNAK"/*/; do
+  ad=$(basename "$skill")
+  [ -f "$skill/SKILL.md" ] || continue
+  for hedef in $HEDEFLER; do
+    [ -d "$(dirname "$hedef")" ] || continue      # o ajan bu makinede kurulu degil
+    yol="$hedef/$ad"
+    if [ -L "$yol" ] && [ ! -e "$yol" ]; then       # kirik symlink
+      kirik=$((kirik+1))
+      if [ $KONTROL -eq 1 ]; then echo "kirik: $yol"; continue; fi
+      mv "$yol" "$yol.kirik-$TARIH"; echo "kirik bag yeniden adlandirildi: $yol.kirik-$TARIH"
+    elif [ -L "$yol" ]; then                        # saglam symlink: dogrudan mi, zincir mi?
+      if [ "$(readlink "$yol")" != "$KAYNAK/$ad" ] && [ "$(readlink -f "$yol")" = "$(readlink -f "$KAYNAK/$ad")" ]; then
+        dolayli=$((dolayli+1))
+        if [ $KONTROL -eq 1 ]; then echo "dolayli: $yol"; else ln -sfn "$KAYNAK/$ad" "$yol"; echo "dogrudana cevrildi: $yol"; fi
+      fi
+      continue
+    elif [ -e "$yol" ]; then
+      continue
+    fi
+    eksik=$((eksik+1))
+    if [ $KONTROL -eq 1 ]; then echo "eksik: $yol"; else mkdir -p "$hedef"; ln -s "$KAYNAK/$ad" "$yol"; echo "baglandi: $yol"; fi
+  done
+done
+echo "toplam eksik: $eksik, kirik: $kirik, dolayli: $dolayli"
